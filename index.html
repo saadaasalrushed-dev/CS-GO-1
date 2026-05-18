@@ -1,0 +1,801 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CS-GO Lite: Browser Defusal</title>
+    <style>
+        /* --- CSS STYLING --- */
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #1b1b1b;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            user-select: none;
+        }
+
+        #game-container {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+        }
+
+        canvas {
+            display: block;
+        }
+
+        /* HUD Overlay */
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none; /* Let clicks pass through to canvas */
+        }
+
+        /* Crosshair */
+        #crosshair {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            width: 20px;
+            height: 20px;
+            transform: translate(-50%, -50%);
+        }
+        .ch-line {
+            background-color: #0f0;
+            position: absolute;
+            box-shadow: 0 0 2px black;
+        }
+        .ch-h { width: 100%; height: 2px; top: 9px; }
+        .ch-v { height: 100%; width: 2px; left: 9px; }
+
+        /* HUD Info Panels */
+        .hud-panel {
+            position: absolute;
+            background: rgba(0, 0, 0, 0.6);
+            color: #fff;
+            padding: 10px 20px;
+            border-radius: 4px;
+            font-weight: bold;
+            font-size: 18px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        #health-ammo {
+            bottom: 20px;
+            left: 20px;
+        }
+
+        #score-panel {
+            top: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            font-size: 24px;
+            letter-spacing: 1px;
+        }
+
+        #objective-panel {
+            top: 20px;
+            right: 20px;
+            color: #ff4444;
+            text-align: right;
+        }
+
+        /* Bar Styles */
+        .bar-container {
+            width: 150px;
+            height: 10px;
+            background: #333;
+            margin-top: 5px;
+        }
+        .bar-fill {
+            height: 100%;
+            background: #0f0;
+            width: 100%;
+            transition: width 0.2s, background 0.2s;
+        }
+
+        /* Action Prompts */
+        #action-msg {
+            position: absolute;
+            top: 60%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: white;
+            background: rgba(0,0,0,0.7);
+            padding: 8px 16px;
+            border-radius: 4px;
+            display: none;
+            font-size: 16px;
+        }
+
+        /* Menus (Start / Game Over) */
+        .menu-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.85);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            color: white;
+            pointer-events: auto;
+            z-index: 10;
+        }
+
+        h1 { margin: 0 0 10px 0; font-size: 48px; color: #fca311; text-transform: uppercase; }
+        h2 { margin: 0 0 20px 0; font-size: 24px; color: #ccc; }
+        
+        button {
+            background: #fca311;
+            color: #000;
+            border: none;
+            padding: 15px 40px;
+            font-size: 20px;
+            font-weight: bold;
+            cursor: pointer;
+            border-radius: 2px;
+            transition: transform 0.1s, background 0.2s;
+        }
+        button:hover { background: #ffb74d; transform: scale(1.05); }
+
+        #game-over-screen { display: none; }
+        .controls-hint { margin-top: 20px; font-size: 14px; color: #888; }
+
+        /* Bomb Timer */
+        #bomb-timer {
+            position: absolute;
+            top: 15%;
+            left: 50%;
+            transform: translateX(-50%);
+            font-size: 40px;
+            font-weight: bold;
+            color: red;
+            text-shadow: 2px 2px 0 #000;
+            display: none;
+        }
+
+        /* Hit Marker */
+        #hit-marker {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            width: 30px;
+            height: 30px;
+            transform: translate(-50%, -50%);
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity 0.1s;
+        }
+        .hm-line {
+            position: absolute;
+            background: white;
+            width: 100%;
+            height: 2px;
+            top: 14px;
+            transform: rotate(45deg);
+        }
+        .hm-line:nth-child(2) { transform: rotate(-45deg); }
+
+    </style>
+    <!-- Three.js Library -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+</head>
+<body>
+
+<div id="game-container">
+    <!-- 3D Canvas will be injected here -->
+    
+    <!-- UI Overlay -->
+    <div id="ui-layer">
+        <div id="crosshair">
+            <div class="ch-line ch-h"></div>
+            <div class="ch-line ch-v"></div>
+        </div>
+
+        <div id="hit-marker">
+            <div class="hm-line"></div>
+            <div class="hm-line"></div>
+        </div>
+
+        <div id="bomb-timer">00:00</div>
+        <div id="action-msg">Press [E] to Defuse</div>
+
+        <div id="score-panel" class="hud-panel">
+            <span id="score-text">CT: 0 | T: 0</span>
+        </div>
+
+        <div id="objective-panel" class="hud-panel">
+            <div id="obj-text">Eliminate Enemies</div>
+        </div>
+
+        <div id="health-ammo" class="hud-panel">
+            <div>
+                <div>HEALTH</div>
+                <div class="bar-container">
+                    <div id="hp-bar" class="bar-fill"></div>
+                </div>
+            </div>
+            <div style="margin-left: 20px; text-align: right;">
+                <div id="ammo-count">30 / 90</div>
+                <div style="font-size: 12px; color: #aaa;">AK-47</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Start Screen -->
+    <div id="start-screen" class="menu-overlay">
+        <h1>CS-GO Lite</h1>
+        <h2>Browser Defusal Mission</h2>
+        <button id="start-btn">JOIN GAME</button>
+        <div class="controls-hint">WASD: Move | Mouse: Aim | Click: Shoot | R: Reload | E: Defuse</div>
+    </div>
+
+    <!-- Game Over Screen -->
+    <div id="game-over-screen" class="menu-overlay">
+        <h1 id="end-title">ROUND OVER</h1>
+        <h2 id="end-reason">You Won</h2>
+        <button id="restart-btn">PLAY AGAIN</button>
+    </div>
+</div>
+
+<script>
+    /* --- GAME CONFIGURATION & STATE --- */
+    const CONFIG = {
+        moveSpeed: 10,
+        jumpForce: 10,
+        gravity: 25,
+        mouseSensitivity: 0.002,
+        enemyCount: 4,
+        enemySpeed: 3.5,
+        enemyHp: 100,
+        playerMaxHp: 100,
+        bombTimer: 40, // Seconds
+        defuseTime: 3  // Seconds
+    };
+
+    const STATE = {
+        isPlaying: false,
+        playerHp: 100,
+        ammo: 30,
+        ammoReserve: 90,
+        scoreCt: 0,
+        scoreT: 0,
+        bombPlanted: false,
+        bombTimeLeft: 0,
+        isDefusing: false,
+        defuseProgress: 0,
+        enemies: [],
+        bullets: [],
+        keys: {}
+    };
+
+    /* --- THREE.JS SETUP --- */
+    const container = document.getElementById('game-container');
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x87CEEB); // Sky blue
+    scene.fog = new THREE.Fog(0x87CEEB, 10, 60);
+
+    const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+    
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    container.insertBefore(renderer.domElement, document.getElementById('ui-layer'));
+
+    /* --- LIGHTING --- */
+    const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+    scene.add(ambientLight);
+
+    const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+    dirLight.position.set(50, 100, 50);
+    dirLight.castShadow = true;
+    dirLight.shadow.camera.left = -50;
+    dirLight.shadow.camera.right = 50;
+    dirLight.shadow.camera.top = 50;
+    dirLight.shadow.camera.bottom = -50;
+    scene.add(dirLight);
+
+    /* --- MATERIALS --- */
+    const matFloor = new THREE.MeshLambertMaterial({ color: 0x555555 });
+    const matWall = new THREE.MeshLambertMaterial({ color: 0x8c8c8c });
+    const matCrate = new THREE.MeshLambertMaterial({ color: 0x8b4513 });
+    const matEnemy = new THREE.MeshLambertMaterial({ color: 0xaa0000 });
+    const matBombZone = new THREE.MeshBasicMaterial({ color: 0xff0000, opacity: 0.3, transparent: true });
+    const matBomb = new THREE.MeshPhongMaterial({ color: 0xffcc00, emissive: 0xaa4400 });
+
+    /* --- MAP GENERATION --- */
+    const objects = []; // For collision
+
+    // Floor
+    const floorGeo = new THREE.PlaneGeometry(100, 100);
+    const floor = new THREE.Mesh(floorGeo, matFloor);
+    floor.rotation.x = -Math.PI / 2;
+    floor.receiveShadow = true;
+    scene.add(floor);
+    objects.push(floor);
+
+    // Walls Helper
+    function createWall(x, y, z, w, h, d) {
+        const geo = new THREE.BoxGeometry(w, h, d);
+        const wall = new THREE.Mesh(geo, matWall);
+        wall.position.set(x, y, z);
+        wall.castShadow = true;
+        wall.receiveShadow = true;
+        scene.add(wall);
+        objects.push(wall);
+    }
+
+    // Create Simple Map Layout (Dust2 style simplified)
+    // Outer Walls
+    createWall(0, 5, -50, 100, 10, 1); // North
+    createWall(0, 5, 50, 100, 10, 1);  // South
+    createWall(-50, 5, 0, 1, 10, 100); // West
+    createWall(50, 5, 0, 1, 10, 100);  // East
+
+    // Internal Obstacles
+    createWall(-20, 2.5, -20, 10, 5, 2); 
+    createWall(20, 2.5, 10, 2, 5, 20);
+    createWall(0, 2.5, 0, 20, 5, 2);
+
+    // Crates
+    function createCrate(x, z) {
+        const size = 2;
+        const geo = new THREE.BoxGeometry(size, size, size);
+        const crate = new THREE.Mesh(geo, matCrate);
+        crate.position.set(x, size/2, z);
+        crate.castShadow = true;
+        crate.receiveShadow = true;
+        scene.add(crate);
+        objects.push(crate);
+    }
+    createCrate(10, -10);
+    createCrate(12, -10);
+    createCrate(-10, 20);
+    createCrate(-10, 22);
+
+    // Bomb Site
+    const bombZoneGeo = new THREE.BoxGeometry(8, 0.2, 8);
+    const bombZone = new THREE.Mesh(bombZoneGeo, matBombZone);
+    bombZone.position.set(30, 0.1, 30);
+    scene.add(bombZone);
+
+    // Bomb Object (Hidden initially)
+    const bombGeo = new THREE.BoxGeometry(1, 1, 1);
+    const bomb = new THREE.Mesh(bombGeo, matBomb);
+    bomb.visible = false;
+    scene.add(bomb);
+    
+    // Move bomb to site location when planted
+    const bombSitePos = new THREE.Vector3(30, 0.5, 30);
+
+    /* --- PLAYER CONTROLS --- */
+    const player = {
+        height: 1.8,
+        velocity: new THREE.Vector3(),
+        direction: new THREE.Vector3(),
+        canJump: false
+    };
+
+    // Weapon Model (Simple box attached to camera)
+    const weaponGeo = new THREE.BoxGeometry(0.1, 0.1, 0.6);
+    const weaponMat = new THREE.MeshLambertMaterial({ color: 0x333333 });
+    const weapon = new THREE.Mesh(weaponGeo, weaponMat);
+    weapon.position.set(0.2, -0.2, -0.5);
+    camera.add(weapon);
+    scene.add(camera);
+    camera.position.set(-40, 2, 0); // Spawn point
+
+    // Input Handling
+    document.addEventListener('keydown', (e) => {
+        STATE.keys[e.code] = true;
+        if(e.code === 'KeyR') reloadWeapon();
+        if(e.code === 'KeyE') checkDefuse();
+    });
+    document.addEventListener('keyup', (e) => STATE.keys[e.code] = false);
+    document.addEventListener('mousedown', () => {
+        if(STATE.isPlaying && !document.pointerLockElement) {
+            document.body.requestPointerLock();
+        } else if (STATE.isPlaying) {
+            shoot();
+        }
+    });
+
+    document.addEventListener('mousemove', (event) => {
+        if (!STATE.isPlaying || document.pointerLockElement !== document.body) return;
+        
+        // Horizontal look (Y-axis rotation)
+        camera.rotation.y -= event.movementX * CONFIG.mouseSensitivity;
+        
+        // Vertical look (X-axis rotation, clamped)
+        camera.rotation.x -= event.movementY * CONFIG.mouseSensitivity;
+        camera.rotation.x = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, camera.rotation.x));
+    });
+
+    /* --- GAME LOGIC --- */
+
+    // Enemy System
+    function spawnEnemy() {
+        const geo = new THREE.CapsuleGeometry(0.5, 1.8, 4, 8);
+        const enemy = new THREE.Mesh(geo, matEnemy);
+        
+        // Random spawn away from player
+        let x, z;
+        do {
+            x = (Math.random() - 0.5) * 80;
+            z = (Math.random() - 0.5) * 80;
+        } while(Math.abs(x - camera.position.x) < 10 && Math.abs(z - camera.position.z) < 10);
+
+        enemy.position.set(x, 1.4, z);
+        enemy.castShadow = true;
+        enemy.userData = { 
+            hp: CONFIG.enemyHp, 
+            lastShot: 0,
+            speed: CONFIG.enemySpeed * (0.8 + Math.random() * 0.4) 
+        };
+        
+        scene.add(enemy);
+        STATE.enemies.push(enemy);
+    }
+
+    function createEnemies() {
+        for(let i=0; i<CONFIG.enemyCount; i++) spawnEnemy();
+    }
+
+    // Shooting Mechanics
+    function shoot() {
+        if(STATE.ammo <= 0) {
+            // Click sound (dry fire) visual only
+            return;
+        }
+
+        STATE.ammo--;
+        updateHUD();
+
+        // Visual Recoil
+        camera.rotation.x += 0.02;
+        weapon.position.z += 0.1;
+
+        // Raycasting
+        const raycaster = new THREE.Raycaster();
+        raycaster.setFromCamera(new THREE.Vector2(0,0), camera);
+        
+        // Check hits on enemies
+        const intersects = raycaster.intersectObjects(STATE.enemies);
+        
+        if(intersects.length > 0) {
+            const hitObj = intersects[0].object;
+            const dist = intersects[0].distance;
+            
+            // Damage falloff
+            const dmg = Math.max(10, 40 - (dist / 2));
+            hitObj.userData.hp -= dmg;
+            
+            showHitMarker();
+
+            if(hitObj.userData.hp <= 0) {
+                scene.remove(hitObj);
+                STATE.enemies = STATE.enemies.filter(e => e !== hitObj);
+                checkWinCondition();
+            }
+        }
+    }
+
+    function reloadWeapon() {
+        if(STATE.ammo === 30 || STATE.ammoReserve === 0) return;
+        // Simple reload logic
+        const needed = 30 - STATE.ammo;
+        const take = Math.min(needed, STATE.ammoReserve);
+        STATE.ammo += take;
+        STATE.ammoReserve -= take;
+        
+        // Animation: Lower weapon
+        weapon.rotation.x = -Math.PI / 4;
+        setTimeout(() => { weapon.rotation.x = 0; }, 1000);
+        updateHUD();
+    }
+
+    function showHitMarker() {
+        const hm = document.getElementById('hit-marker');
+        hm.style.opacity = 1;
+        setTimeout(() => { hm.style.opacity = 0; }, 100);
+    }
+
+    // Bomb Mechanics
+    function plantBomb() {
+        if(STATE.bombPlanted) return;
+        STATE.bombPlanted = true;
+        STATE.bombTimeLeft = CONFIG.bombTimer;
+        
+        bomb.position.copy(bombSitePos);
+        bomb.visible = true;
+        document.getElementById('obj-text').innerText = "BOMB PLANTED! DEFUSE IT!";
+        document.getElementById('obj-text').style.color = "red";
+        document.getElementById('bomb-timer').style.display = "block";
+    }
+
+    function checkDefuse() {
+        const dist = camera.position.distanceTo(bombSitePos);
+        if(STATE.bombPlanted && dist < 5) {
+            startDefuse();
+        }
+    }
+
+    function startDefuse() {
+        STATE.isDefusing = true;
+        const actionMsg = document.getElementById('action-msg');
+        actionMsg.innerText = "Defusing...";
+        actionMsg.style.display = "block";
+        
+        // Simulate defuse progress
+        let progress = 0;
+        const interval = setInterval(() => {
+            if(!STATE.isPlaying || !STATE.isDefusing) {
+                clearInterval(interval);
+                if(STATE.isPlaying) actionMsg.innerText = "Press [E] to Defuse";
+                return;
+            }
+            progress += 0.1;
+            if(progress >= 1) {
+                clearInterval(interval);
+                endGame(true, "Bomb Defused!");
+            }
+        }, CONFIG.defuseTime * 100);
+    }
+
+    /* --- PHYSICS & MOVEMENT UPDATE --- */
+    const clock = new THREE.Clock();
+
+    function updatePlayer(delta) {
+        // Apply Gravity
+        player.velocity.y -= CONFIG.gravity * delta;
+
+        // Movement Input
+        player.direction.z = Number(STATE.keys['KeyW']) - Number(STATE.keys['KeyS']);
+        player.direction.x = Number(STATE.keys['KeyD']) - Number(STATE.keys['KeyA']);
+        player.direction.normalize(); // Ensure consistent speed in diagonals
+
+        if (STATE.keys['Space'] && player.canJump) {
+            player.velocity.y = CONFIG.jumpForce;
+            player.canJump = false;
+        }
+
+        // Move logic relative to camera look
+        const moveX = (player.direction.x * Math.cos(camera.rotation.y) + player.direction.z * Math.sin(camera.rotation.y)) * CONFIG.moveSpeed * delta;
+        const moveZ = (player.direction.z * Math.cos(camera.rotation.y) - player.direction.x * Math.sin(camera.rotation.y)) * CONFIG.moveSpeed * delta;
+
+        // Collision Detection (Simple Box vs Point)
+        // Predict next position
+        const nextX = camera.position.x + moveX;
+        const nextZ = camera.position.z + moveZ;
+        const nextY = camera.position.y + player.velocity.y * delta;
+
+        // Check Wall Collisions (Axis aligned simplification)
+        let colX = false, colZ = false, colY = false;
+        
+        // Create a small bounding box for player
+        const playerBox = new THREE.Box3();
+        
+        // Check X
+        playerBox.setFromCenterAndSize(new THREE.Vector3(nextX, camera.position.y, camera.position.z), new THREE.Vector3(1, 2, 1));
+        objects.forEach(obj => {
+            const box = new THREE.Box3().setFromObject(obj);
+            if(box.intersectsBox(playerBox)) colX = true;
+        });
+        if(!colX) camera.position.x = nextX;
+
+        // Check Z
+        playerBox.setFromCenterAndSize(new THREE.Vector3(camera.position.x, camera.position.y, nextZ), new THREE.Vector3(1, 2, 1));
+        objects.forEach(obj => {
+            const box = new THREE.Box3().setFromObject(obj);
+            if(box.intersectsBox(playerBox)) colZ = true;
+        });
+        if(!colZ) camera.position.z = nextZ;
+
+        // Check Y (Floor/Ceiling)
+        if(nextY <= player.height) {
+            player.velocity.y = 0;
+            camera.position.y = player.height;
+            player.canJump = true;
+        } else {
+            camera.position.y = nextY;
+        }
+        
+        // Weapon Sway/Recoil Recovery
+        weapon.position.z = THREE.MathUtils.lerp(weapon.position.z, -0.5, 0.1);
+        weapon.position.x = 0.2 + Math.sin(Date.now() * 0.01) * 0.005; // Breathing sway
+    }
+
+    function updateEnemies(delta) {
+        STATE.enemies.forEach(enemy => {
+            // Look at player
+            enemy.lookAt(camera.position.x, enemy.position.y, camera.position.z);
+            
+            // Move towards player if far
+            const dist = enemy.position.distanceTo(camera.position);
+            if(dist > 3) {
+                const dir = new THREE.Vector3().subVectors(camera.position, enemy.position).normalize();
+                dir.y = 0; // Don't fly
+                
+                // Simple collision check for enemies
+                const nextPos = enemy.position.clone().add(dir.multiplyScalar(enemy.userData.speed * delta));
+                // (Omitting complex enemy collision for simplicity in "Lite" version, they pass through boxes slightly)
+                enemy.position.copy(nextPos);
+            }
+
+            // Shoot player
+            if(Date.now() - enemy.userData.lastShot > 1500 && dist < 30) {
+                enemy.userData.lastShot = Date.now();
+                // Accuracy check
+                if(Math.random() > 0.3) {
+                    takeDamage(10 + Math.floor(Math.random()*10));
+                }
+            }
+        });
+
+        // UI: Check if player is in bomb zone to plant (automatically plant by bot logic for simplicity in this 1vAll mode, or simulate timer)
+        // For this game loop, let's say an invisible terrorist plants it if you take too long, or random event.
+        // Let's make it: One random enemy carries the bomb. If they die near site, it drops? 
+        // Simpler: Randomly plant after 30 seconds to force action.
+    }
+
+    // Auto-plant bomb mechanic for T bots
+    let autoPlantTimer = null;
+    function startGameLogic() {
+        if(autoPlantTimer) clearTimeout(autoPlantTimer);
+        autoPlantTimer = setTimeout(() => {
+            if(STATE.isPlaying && !STATE.bombPlanted) {
+                plantBomb();
+            }
+        }, 20000); // Terrorists plant after 20s
+    }
+
+    function takeDamage(amount) {
+        STATE.playerHp -= amount;
+        if(STATE.playerHp < 0) STATE.playerHp = 0;
+        
+        // Red flash effect
+        const flash = document.createElement('div');
+        flash.style.position = 'absolute';
+        flash.style.top = '0'; flash.style.left = '0';
+        flash.style.width = '100%'; flash.style.height = '100%';
+        flash.style.background = 'red';
+        flash.style.opacity = '0.3';
+        flash.style.pointerEvents = 'none';
+        document.body.appendChild(flash);
+        setTimeout(() => flash.remove(), 100);
+
+        updateHUD();
+        if(STATE.playerHp <= 0) endGame(false, "You Died");
+    }
+
+    function updateHUD() {
+        document.getElementById('ammo-count').innerText = `${STATE.ammo} / ${STATE.ammoReserve}`;
+        const hpBar = document.getElementById('hp-bar');
+        hpBar.style.width = `${STATE.playerHp}%`;
+        hpBar.style.background = STATE.playerHp < 30 ? 'red' : '#0f0';
+    }
+
+    function checkWinCondition() {
+        if(STATE.enemies.length === 0) {
+            // If bomb is planted, must defuse. If not, CT wins immediately.
+            if(STATE.bombPlanted) {
+                document.getElementById('obj-text').innerText = "Enemies Down. Defuse the Bomb!";
+            } else {
+                endGame(true, "Terrorists Eliminated");
+            }
+        }
+    }
+
+    function endGame(win, reason) {
+        STATE.isPlaying = false;
+        document.exitPointerLock();
+        document.getElementById('game-over-screen').style.display = 'flex';
+        document.getElementById('end-title').innerText = win ? "COUNTER-TERRORISTS WIN" : "TERRORISTS WIN";
+        document.getElementById('end-title').style.color = win ? "#4caf50" : "#f44336";
+        document.getElementById('end-reason').innerText = reason;
+        
+        if(win) STATE.scoreCt++; else STATE.scoreT++;
+        document.getElementById('score-text').innerText = `CT: ${STATE.scoreCt} | T: ${STATE.scoreT}`;
+    }
+
+    /* --- MAIN LOOP --- */
+    function animate() {
+        requestAnimationFrame(animate);
+
+        if(!STATE.isPlaying) {
+            renderer.render(scene, camera);
+            return;
+        }
+
+        const delta = clock.getDelta();
+
+        updatePlayer(delta);
+        updateEnemies(delta);
+
+        // Bomb Logic
+        if(STATE.bombPlanted) {
+            STATE.bombTimeLeft -= delta;
+            const m = Math.floor(STATE.bombTimeLeft / 60);
+            const s = Math.floor(STATE.bombTimeLeft % 60);
+            document.getElementById('bomb-timer').innerText = `${m}:${s < 10 ? '0'+s : s}`;
+            
+            // Check interaction zone
+            const dist = camera.position.distanceTo(bombSitePos);
+            const msg = document.getElementById('action-msg');
+            if(dist < 5 && !STATE.isDefusing) {
+                msg.innerText = "Press [E] to Defuse";
+                msg.style.display = "block";
+            } else if (!STATE.isDefusing) {
+                msg.style.display = "none";
+            }
+
+            if(STATE.bombTimeLeft <= 0) {
+                endGame(false, "Bomb Exploded");
+            }
+        } else {
+            document.getElementById('action-msg').style.display = "none";
+        }
+
+        renderer.render(scene, camera);
+    }
+
+    /* --- INITIALIZATION --- */
+    function initGame() {
+        // Reset State
+        STATE.playerHp = CONFIG.playerMaxHp;
+        STATE.ammo = 30;
+        STATE.ammoReserve = 90;
+        STATE.bombPlanted = false;
+        STATE.bombTimeLeft = 0;
+        STATE.isDefusing = false;
+        STATE.isPlaying = true;
+        
+        // Clear old enemies
+        STATE.enemies.forEach(e => scene.remove(e));
+        STATE.enemies = [];
+        createEnemies();
+
+        // Reset Bomb
+        bomb.visible = false;
+        document.getElementById('bomb-timer').style.display = 'none';
+        document.getElementById('obj-text').innerText = "Eliminate Enemies";
+        document.getElementById('obj-text').style.color = "white";
+
+        // Reset Player Pos
+        camera.position.set(-40, 2, 0);
+        camera.rotation.set(0, 0, 0);
+        player.velocity.set(0,0,0);
+
+        updateHUD();
+        document.getElementById('start-screen').style.display = 'none';
+        document.getElementById('game-over-screen').style.display = 'none';
+        
+        startGameLogic();
+        document.body.requestPointerLock();
+    }
+
+    // Event Listeners for Buttons
+    document.getElementById('start-btn').addEventListener('click', initGame);
+    document.getElementById('restart-btn').addEventListener('click', initGame);
+
+    // Window Resize
+    window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    // Start Loop
+    animate();
+
+</script>
+</body>
+</html>
